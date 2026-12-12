@@ -24,10 +24,19 @@ service cloud.firestore {
       allow delete: if isSuperAdmin() && adminEmail != 'chaosonkhung@gmail.com';
     }
 
-    // 2. Thành viên (members): Admin toàn quyền, giáo viên/thành viên đã đăng nhập đọc để xác minh
+    // 2. Thành viên (members): Admin toàn quyền; giáo viên chưa có tổ (hoặc thuộc tổ cũ bgh/tobomon) được tự gắn tổ đúng 1 lần khi điểm danh
     match /members/{memberId} {
       allow read: if request.auth != null;
-      allow write: if isAdmin();
+      allow create, delete: if isAdmin();
+      allow update: if isAdmin() || (
+        request.auth != null &&
+        request.auth.token.email != null &&
+        resource.data.email != null &&
+        request.auth.token.email.lower() == resource.data.email.lower() &&
+        (!('group' in resource.data) || resource.data.group == null || resource.data.group in ['', 'bgh', 'tobomon']) &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['group']) &&
+        request.resource.data.group in ['to123', 'to45', 'tovanphong']
+      );
     }
 
     // 3. Cuộc họp (meetings): Cho phép đọc công khai để ai quét QR cũng tải được tên cuộc họp và thời gian; chỉ Admin tạo/sửa/xóa

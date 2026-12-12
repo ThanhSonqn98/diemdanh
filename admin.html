@@ -26,7 +26,7 @@
 
   <div id="app" class="hidden">
     <nav class="navbar">
-      <div class="nav-brand">📋 Điểm Danh QR</div>
+      <div class="nav-brand">📋 Điểm Danh QR <span style="font-size:11px;font-weight:600;background:#eef2ff;color:#4f46e5;padding:2px 6px;border-radius:6px;margin-left:4px">v3.7</span></div>
       <div class="nav-tabs">
         <button class="nav-tab active" data-tab="dashboard">📊 Dashboard</button>
         <button class="nav-tab" data-tab="create-qr">🔳 Tạo QR</button>
@@ -52,6 +52,8 @@
               <option value="">-- Chọn cuộc họp --</option>
             </select>
             <button id="btn-refresh" class="btn-secondary">🔄 Làm mới</button>
+            <button id="btn-export-all" class="btn-export">📥 Xuất điểm danh</button>
+            <button id="btn-export-absent-all" class="btn-export" style="background:#ef4444">📋 Xuất danh sách vắng</button>
           </div>
         </div>
 
@@ -102,16 +104,6 @@
 
         <!-- Bảng theo tổ -->
         <div class="groups-grid">
-          <div class="group-card" data-group="bgh">
-            <div class="group-header">⭐ BGH</div>
-            <div class="group-stats">
-              <div class="gs-item"><span>Tổng:</span> <strong id="g-bgh-total">0</strong></div>
-              <div class="gs-item present"><span>Có mặt:</span> <strong id="g-bgh-present">0</strong></div>
-              <div class="gs-item absent"><span>Vắng có phép:</span> <strong id="g-bgh-excused">0</strong></div>
-              <div class="gs-item unexcused"><span>Vắng K.phép:</span> <strong id="g-bgh-unexcused">0</strong></div>
-            </div>
-            <button class="btn-view-detail" data-group="bgh">Xem chi tiết</button>
-          </div>
           <div class="group-card" data-group="to123">
             <div class="group-header">🏢 Tổ 1-2-3</div>
             <div class="group-stats">
@@ -131,16 +123,6 @@
               <div class="gs-item unexcused"><span>Vắng K.phép:</span> <strong id="g-to45-unexcused">0</strong></div>
             </div>
             <button class="btn-view-detail" data-group="to45">Xem chi tiết</button>
-          </div>
-          <div class="group-card" data-group="tobomon">
-            <div class="group-header">📚 Tổ Bộ Môn</div>
-            <div class="group-stats">
-              <div class="gs-item"><span>Tổng:</span> <strong id="g-tobomon-total">0</strong></div>
-              <div class="gs-item present"><span>Có mặt:</span> <strong id="g-tobomon-present">0</strong></div>
-              <div class="gs-item absent"><span>Vắng có phép:</span> <strong id="g-tobomon-excused">0</strong></div>
-              <div class="gs-item unexcused"><span>Vắng K.phép:</span> <strong id="g-tobomon-unexcused">0</strong></div>
-            </div>
-            <button class="btn-view-detail" data-group="tobomon">Xem chi tiết</button>
           </div>
           <div class="group-card" data-group="tovanphong">
             <div class="group-header">🏛️ Tổ Văn Phòng</div>
@@ -265,6 +247,7 @@
               <input type="file" id="import-excel" accept=".xlsx,.xls" hidden>
             </label>
             <button id="btn-export-template" class="btn-secondary">📄 Tải mẫu Excel</button>
+            <button id="btn-export-members" class="btn-export">📋 Xuất danh sách thành viên</button>
             <button id="btn-delete-all-members" class="btn-danger" style="display:inline-flex;align-items:center;gap:6px">🗑️ Xóa tất cả</button>
           </div>
         </div>
@@ -288,10 +271,8 @@
                 <label>Tổ *</label>
                 <select id="member-group" class="form-control">
                   <option value="">-- Chọn tổ --</option>
-                  <option value="bgh">BGH</option>
                   <option value="to123">Tổ 1-2-3</option>
                   <option value="to45">Tổ 4-5</option>
-                  <option value="tobomon">Tổ Bộ Môn</option>
                   <option value="tovanphong">Tổ Văn Phòng</option>
                 </select>
               </div>
@@ -305,6 +286,18 @@
               <button id="btn-cancel-member" class="btn-secondary">Hủy</button>
             </div>
           </div>
+        </div>
+
+        <!-- Banner chuyển đổi thành viên thuộc tổ cũ (BGH / Tổ Bộ Môn) sang Chưa có tổ -->
+        <div id="legacy-group-banner" class="hidden" style="background:#eff6ff;border:1px solid #93c5fd;border-radius:var(--radius-sm);padding:14px 18px;margin-bottom:16px;display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap">
+          <div style="display:flex;align-items:center;gap:10px">
+            <span style="font-size:24px">🔄</span>
+            <div>
+              <strong id="legacy-group-banner-text" style="color:#1e40af;font-size:14px">Có thành viên đang thuộc tổ cũ (BGH / Tổ Bộ Môn).</strong>
+              <p style="color:#1d4ed8;font-size:12px;margin-top:2px">Chuyển sang trạng thái "Chưa có tổ" để khi điểm danh lần tới họ chọn tổ nào sẽ tự động gắn vào tổ đó.</p>
+            </div>
+          </div>
+          <button id="btn-migrate-legacy-groups" class="btn-primary" style="padding:8px 14px;font-size:13px">🔄 Chuyển sang Chưa có tổ</button>
         </div>
 
         <!-- Banner thông báo thành viên bị bỏ qua từ đợt import gần nhất -->
@@ -482,7 +475,7 @@
     </div>
   </div>
 
-  <script src="firebase-init.js?v=3.3"></script>
-  <script src="admin.js?v=3.5"></script>
+  <script src="firebase-init.js?v=3.4"></script>
+  <script src="admin.js?v=3.7"></script>
 </body>
 </html>

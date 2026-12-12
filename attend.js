@@ -254,10 +254,14 @@ document.getElementById('btn-submit').addEventListener('click', async () => {
       claimedEmail = '';
     } else {
       registeredMember = { id: memberSnap.docs[0].id, ...memberSnap.docs[0].data() };
-      // 2. Tổ bộ môn: tổ giáo viên chọn phải khớp với tổ đăng ký trong hệ thống
-      if (registeredMember.group && registeredMember.group !== group) {
-        const groupNames = { bgh: 'BGH', to123: 'Tổ 1-2-3', to45: 'Tổ 4-5', tobomon: 'Tổ Bộ Môn', tovanphong: 'Tổ Văn Phòng' };
-        const registeredGroupName = groupNames[registeredMember.group] || registeredMember.group;
+      const isUnassignedGroup = !registeredMember.group || ['bgh', 'tobomon'].includes(registeredMember.group);
+      if (isUnassignedGroup) {
+        // Thành viên chưa có tổ (hoặc thuộc tổ cũ BGH / Tổ Bộ Môn) -> tự động gắn vào tổ vừa chọn
+        await db.collection('members').doc(registeredMember.id).update({ group });
+        registeredMember.group = group;
+      } else if (registeredMember.group !== group) {
+        // 2. Tổ bộ môn: tổ giáo viên chọn phải khớp với tổ đăng ký trong hệ thống
+        const registeredGroupName = GROUP_NAMES[registeredMember.group] || registeredMember.group;
         isFraud = true;
         fraudType = `Tổ không khớp (Hệ thống: ${registeredGroupName})`;
         claimedEmail = registeredMember.email || userEmail;
@@ -287,7 +291,6 @@ document.getElementById('btn-submit').addEventListener('click', async () => {
         `Lưu ý: ${fraudType}. Trường hợp này đã được ghi nhận và thông báo đến admin.`;
       showScreen('screen-fraud');
     } else {
-      const groupNames = { bgh: 'BGH', to123: 'Tổ 1-2-3', to45: 'Tổ 4-5', tobomon: 'Tổ Bộ Môn', tovanphong: 'Tổ Văn Phòng' };
       let statusText = status === 'present' ? '✅ Có mặt' : status === 'excused' ? '📝 Vắng có phép' : '🚫 Vắng không phép';
       document.getElementById('success-title').textContent =
         status === 'present' ? 'Điểm Danh Thành Công!' : 'Đã Ghi Nhận Vắng Mặt';
@@ -296,7 +299,7 @@ document.getElementById('btn-submit').addEventListener('click', async () => {
       document.getElementById('success-details').innerHTML = `
         <div style="display:flex;flex-direction:column;gap:8px">
           <div>👤 <strong>Họ tên:</strong> ${name}</div>
-          <div>🏢 <strong>Tổ:</strong> ${groupNames[group] || group}</div>
+          <div>🏢 <strong>Tổ:</strong> ${GROUP_NAMES[group] || group}</div>
           <div>📊 <strong>Trạng thái:</strong> ${statusText}</div>
           <div>📧 <strong>Email:</strong> ${userEmail}</div>
           <div>🕐 <strong>Thời gian:</strong> ${new Date().toLocaleString('vi-VN')}</div>

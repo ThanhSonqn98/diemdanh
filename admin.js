@@ -89,6 +89,15 @@ document.querySelectorAll('.nav-tab').forEach(tab => {
 async function loadAll() {
   await Promise.all([loadMembers(), loadMeetings(), loadAdmins()]);
   populateMeetingFilters();
+
+  // Tự động chọn cuộc họp gần nhất khi vào Dashboard
+  if (allMeetings.length > 0 && !currentMeetingId) {
+    currentMeetingId = allMeetings[0].id;
+    const filterEl = document.getElementById('filter-meeting');
+    if (filterEl) filterEl.value = currentMeetingId;
+    await loadAttendances();
+  }
+
   renderDashboard();
   renderMeetingsList();
   renderMembersTable();
@@ -114,7 +123,7 @@ function renderMembersTable(list = null) {
         const name = (m.name || '').toLowerCase();
         const email = (m.email || '').toLowerCase();
         const groupCode = (m.group || '').toLowerCase();
-        const groupName = (GROUP_NAMES[m.group] || '').toLowerCase();
+        const groupName = m.group ? (GROUP_NAMES[m.group] || '').toLowerCase() : 'chưa có tổ';
         const role = (m.role || '').toLowerCase();
         return name.includes(query) || email.includes(query) || groupCode.includes(query) || groupName.includes(query) || role.includes(query);
       });
@@ -139,7 +148,7 @@ function renderMembersTable(list = null) {
       <td>${i + 1}</td>
       <td>${escapeHtml(m.name)}</td>
       <td>${escapeHtml(m.email)}</td>
-      <td>${escapeHtml(GROUP_NAMES[m.group] || m.group)}</td>
+      <td>${m.group ? escapeHtml(GROUP_NAMES[m.group] || m.group) : '<span style="color:#9ca3af;font-style:italic">Chưa có tổ</span>'}</td>
       <td>${escapeHtml(m.role || '--')}</td>
       <td>
         <button class="btn-edit" onclick="editMember('${m.id}')">Sửa</button>
@@ -155,7 +164,56 @@ function renderMembersTable(list = null) {
       tbody.innerHTML = '<tr><td colspan="6" style="text-align:center;color:#6b7280;padding:32px">Chưa có thành viên nào</td></tr>';
     }
   }
+  updateLegacyGroupBanner();
 }
+
+function updateLegacyGroupBanner() {
+  const banner = document.getElementById('legacy-group-banner');
+  const textEl = document.getElementById('legacy-group-banner-text');
+  if (!banner) return;
+  const legacyMembers = allMembers.filter(m => m.group === 'bgh' || m.group === 'tobomon');
+  if (legacyMembers.length > 0) {
+    banner.classList.remove('hidden');
+    if (textEl) {
+      textEl.textContent = `Hiện có ${legacyMembers.length} thành viên thuộc tổ cũ (BGH / Tổ Bộ Môn).`;
+    }
+  } else {
+    banner.classList.add('hidden');
+  }
+}
+
+document.getElementById('btn-migrate-legacy-groups')?.addEventListener('click', async () => {
+  const legacyMembers = allMembers.filter(m => m.group === 'bgh' || m.group === 'tobomon');
+  if (!legacyMembers.length) {
+    showToast('Không còn thành viên nào thuộc BGH / Tổ Bộ Môn!');
+    updateLegacyGroupBanner();
+    return;
+  }
+  if (!confirm(`Chuyển toàn bộ ${legacyMembers.length} thành viên thuộc BGH / Tổ Bộ Môn sang trạng thái "Chưa có tổ"?\n\nLịch sử điểm danh các tháng cũ vẫn được giữ nguyên. Khi điểm danh lần tới, họ chọn tổ nào hệ thống sẽ tự động gắn vào tổ đó.`)) {
+    return;
+  }
+  const btn = document.getElementById('btn-migrate-legacy-groups');
+  btn.disabled = true;
+  btn.textContent = '⏳ Đang chuyển...';
+  try {
+    for (let i = 0; i < legacyMembers.length; i += 400) {
+      const batch = db.batch();
+      legacyMembers.slice(i, i + 400).forEach(m => {
+        batch.update(db.collection('members').doc(m.id), { group: '' });
+      });
+      await batch.commit();
+    }
+    await loadMembers();
+    renderMembersTable();
+    renderDashboard();
+    showToast(`✅ Đã chuyển ${legacyMembers.length} thành viên sang "Chưa có tổ"!`);
+  } catch (err) {
+    showToast('Lỗi khi chuyển đổi: ' + err.message, 'error');
+  } finally {
+    btn.disabled = false;
+    btn.textContent = '🔄 Chuyển sang Chưa có tổ';
+  }
+});
 
 // Lắng nghe sự kiện tìm kiếm thành viên theo thời gian thực
 document.getElementById('search-member-input')?.addEventListener('input', () => {
@@ -261,20 +319,14 @@ function parseGroup(raw) {
   const s = raw.toString().trim();
   const lower = s.toLowerCase();
 
-  if (['bgh', 'to123', 'to45', 'tobomon', 'tovanphong'].includes(lower)) {
+  if (['to123', 'to45', 'tovanphong'].includes(lower)) {
     return lower;
-  }
-  if (lower.includes('bgh') || lower.includes('giám hiệu') || lower.includes('giam hieu')) {
-    return 'bgh';
   }
   if (lower.includes('1-2-3') || lower.includes('1 2 3') || lower.includes('1, 2, 3') || lower.includes('123') || lower.includes('tổ 1')) {
     return 'to123';
   }
   if (lower.includes('4-5') || lower.includes('4 5') || lower.includes('4, 5') || lower.includes('45') || lower.includes('tổ 4')) {
     return 'to45';
-  }
-  if (lower.includes('bộ môn') || lower.includes('bo mon') || lower.includes('bomon')) {
-    return 'tobomon';
   }
   if (lower.includes('văn phòng') || lower.includes('van phong') || lower.includes('vanphong')) {
     return 'tovanphong';
@@ -834,13 +886,9 @@ document.getElementById('btn-export-template').addEventListener('click', () => {
   const ws = XLSX.utils.aoa_to_sheet([[
     'Họ tên', 'Email', 'Tổ', 'Chức vụ'
   ], [
-    'Nguyễn Văn A', 'nguyen.a@gmail.com', 'BGH', 'Hiệu trưởng'
-  ], [
     'Trần Thị B', 'tran.b@gmail.com', 'Tổ 1-2-3', 'Giáo viên'
   ], [
     'Lê Văn C', 'le.c@gmail.com', 'Tổ 4-5', 'Giáo viên'
-  ], [
-    'Phạm Thị D', 'pham.d@gmail.com', 'Tổ Bộ Môn', 'Giáo viên Tiếng Anh'
   ], [
     'Hoàng Văn E', 'hoang.e@gmail.com', 'Tổ Văn Phòng', 'Kế toán'
   ]]);
@@ -874,6 +922,7 @@ function populateMeetingFilters() {
 
 document.getElementById('filter-meeting').addEventListener('change', async (e) => {
   currentMeetingId = e.target.value || null;
+  currentDetailGroup = null;
   await loadAttendances();
   renderDashboard();
 });
@@ -893,7 +942,7 @@ async function loadAttendances() {
 
 // ---- DASHBOARD RENDER ----
 function renderDashboard() {
-  const groups = ['bgh', 'to123', 'to45', 'tobomon', 'tovanphong'];
+  const groups = ['to123', 'to45', 'tovanphong'];
 
   if (!currentMeetingId) {
     document.getElementById('meeting-info').classList.add('hidden');
@@ -1124,8 +1173,67 @@ document.querySelectorAll('.btn-view-detail').forEach(btn => {
 });
 
 
-// Export Excel - attendance
+// Export Excel - điểm danh (theo tổ đang xem chi tiết, hoặc tất cả nếu chưa chọn tổ)
 document.getElementById('btn-export').addEventListener('click', () => {
+  const valid = allAttendances.filter(a => !a.isFraud);
+  const data = currentDetailGroup ? valid.filter(a => a.group === currentDetailGroup) : valid;
+  const groupLabel = currentDetailGroup ? (GROUP_NAMES[currentDetailGroup] || currentDetailGroup) : 'TatCa';
+  const rows = data.map((a, i) => ({
+    'STT': i + 1,
+    'Họ tên': a.memberName,
+    'Tổ': GROUP_NAMES[a.group] || a.group,
+    'Trạng thái': a.status === 'present' ? 'Có mặt' : a.status === 'excused' ? 'Vắng có phép' : 'Vắng không phép',
+    'Email': a.email,
+    'Thời gian': formatDateTime(a.timestamp)
+  }));
+  const ws = XLSX.utils.json_to_sheet(rows);
+  const wb = XLSX.utils.book_new();
+  const meeting = allMeetings.find(m => m.id === currentMeetingId);
+  XLSX.utils.book_append_sheet(wb, ws, 'Điểm danh');
+  XLSX.writeFile(wb, `diemdanh_${groupLabel}_${(meeting?.name || 'cuochop').replace(/\s/g, '_')}.xlsx`);
+});
+
+// Export Excel - danh sách vắng (theo tổ đang xem chi tiết, hoặc tất cả nếu chưa chọn tổ)
+document.getElementById('btn-export-absent').addEventListener('click', () => {
+  if (!currentMeetingId) {
+    showToast('Vui lòng chọn cuộc họp trước!', 'error');
+    return;
+  }
+  const meeting = allMeetings.find(m => m.id === currentMeetingId);
+  const attendedEmails = new Set(
+    allAttendances.filter(a => !a.isFraud).map(a => (a.email || '').toLowerCase())
+  );
+  // Lọc theo tổ nếu đang xem chi tiết tổ
+  const memberPool = currentDetailGroup
+    ? allMembers.filter(m => m.group === currentDetailGroup)
+    : allMembers;
+  const absentMembers = memberPool.filter(m => !attendedEmails.has((m.email || '').toLowerCase()));
+  const groupLabel = currentDetailGroup ? (GROUP_NAMES[currentDetailGroup] || currentDetailGroup) : 'TatCa';
+
+  if (!absentMembers.length) {
+    showToast('Tất cả thành viên đã điểm danh!', 'success');
+    return;
+  }
+
+  const rows = absentMembers.map((m, i) => ({
+    'STT': i + 1,
+    'Họ tên': m.name || '',
+    'Email': m.email || '',
+    'Tổ': m.group ? (GROUP_NAMES[m.group] || m.group) : 'Chưa có tổ',
+    'Chức vụ': m.role || ''
+  }));
+  const ws = XLSX.utils.json_to_sheet(rows);
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, ws, 'Vắng mặt');
+  XLSX.writeFile(wb, `vang_mat_${groupLabel}_${(meeting?.name || 'cuochop').replace(/\s/g, '_')}.xlsx`);
+});
+
+// Export Excel - điểm danh TẤT CẢ tổ (nút ở header Dashboard chính)
+document.getElementById('btn-export-all').addEventListener('click', () => {
+  if (!currentMeetingId) {
+    showToast('Vui lòng chọn cuộc họp trước!', 'error');
+    return;
+  }
   const data = allAttendances.filter(a => !a.isFraud);
   const rows = data.map((a, i) => ({
     'STT': i + 1,
@@ -1138,41 +1246,60 @@ document.getElementById('btn-export').addEventListener('click', () => {
   const ws = XLSX.utils.json_to_sheet(rows);
   const wb = XLSX.utils.book_new();
   const meeting = allMeetings.find(m => m.id === currentMeetingId);
-  XLSX.utils.book_append_sheet(wb, ws, 'Diểm danh');
-  XLSX.writeFile(wb, `diemdanh_${(meeting?.name || 'cuochop').replace(/\s/g, '_')}.xlsx`);
+  XLSX.utils.book_append_sheet(wb, ws, 'Điểm danh');
+  XLSX.writeFile(wb, `diemdanh_TatCa_${(meeting?.name || 'cuochop').replace(/\s/g, '_')}.xlsx`);
 });
 
-// Export Excel - danh sách vắng
-document.getElementById('btn-export-absent').addEventListener('click', () => {
+// Export Excel - danh sách vắng TẤT CẢ tổ (nút ở header Dashboard chính)
+document.getElementById('btn-export-absent-all').addEventListener('click', () => {
   if (!currentMeetingId) {
     showToast('Vui lòng chọn cuộc họp trước!', 'error');
     return;
   }
   const meeting = allMeetings.find(m => m.id === currentMeetingId);
-  // Email đã điểm danh hợp lệ (không gian lận)
   const attendedEmails = new Set(
     allAttendances.filter(a => !a.isFraud).map(a => (a.email || '').toLowerCase())
   );
-  // Người vắng = thành viên chưa có trong danh sách điểm danh
   const absentMembers = allMembers.filter(m => !attendedEmails.has((m.email || '').toLowerCase()));
-
   if (!absentMembers.length) {
     showToast('Tất cả thành viên đã điểm danh!', 'success');
     return;
   }
-
   const rows = absentMembers.map((m, i) => ({
     'STT': i + 1,
     'Họ tên': m.name || '',
     'Email': m.email || '',
-    'Tổ': GROUP_NAMES[m.group] || m.group || '',
+    'Tổ': m.group ? (GROUP_NAMES[m.group] || m.group) : 'Chưa có tổ',
     'Chức vụ': m.role || ''
   }));
   const ws = XLSX.utils.json_to_sheet(rows);
   const wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, ws, 'Vắng mặt');
-  XLSX.writeFile(wb, `vang_mat_${(meeting?.name || 'cuochop').replace(/\s/g, '_')}.xlsx`);
+  XLSX.writeFile(wb, `vang_mat_TatCa_${(meeting?.name || 'cuochop').replace(/\s/g, '_')}.xlsx`);
 });
+
+// Export Excel - danh sách toàn bộ thành viên (nút ở tab Thành viên)
+document.getElementById('btn-export-members').addEventListener('click', () => {
+  if (!allMembers.length) {
+    showToast('Chưa có thành viên nào trong hệ thống!', 'error');
+    return;
+  }
+  const rows = allMembers.map((m, i) => ({
+    'STT': i + 1,
+    'Họ tên': m.name || '',
+    'Email': m.email || '',
+    'Tổ': m.group ? (GROUP_NAMES[m.group] || m.group) : 'Chưa có tổ',
+    'Chức vụ': m.role || ''
+  }));
+  const ws = XLSX.utils.json_to_sheet(rows);
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, ws, 'Thành viên');
+  const dateStr = new Date().toISOString().slice(0, 10);
+  XLSX.writeFile(wb, `danh_sach_thanh_vien_${dateStr}.xlsx`);
+  showToast(`Đã xuất ${allMembers.length} thành viên!`);
+});
+
+
 
 
 function getAttendUrl(meetingId, token) {
@@ -1409,7 +1536,7 @@ document.getElementById('btn-load-summary').addEventListener('click', async () =
     tr.innerHTML = `
       <td>${i + 1}</td>
       <td>${member.name}</td>
-      <td>${GROUP_NAMES[member.group] || member.group}</td>
+      <td>${member.group ? (GROUP_NAMES[member.group] || member.group) : '<span style="color:#9ca3af;font-style:italic">Chưa có tổ</span>'}</td>
       <td>${totalMeetings}</td>
       <td style="color:#10b981;font-weight:600">${present}</td>
       <td style="color:#f59e0b;font-weight:600">${excused}</td>
